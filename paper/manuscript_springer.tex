@@ -1,0 +1,538 @@
+%% =====================================================================
+%% BMC Bioinformatics -- Research article
+%% Springer Nature LaTeX template (sn-jnl.cls). Compile with pdfLaTeX
+%% (e.g. Overleaf: "Springer Nature LaTeX Template"; copy sn-jnl.cls and
+%% the .bst files from the template next to this file).
+%% Red = author input required. Blue = reference still to be added:
+%% replace each \CITE{...} with \cite{key} and add the entry to references.bib.
+%% Figures are read from figures/ (output of make_figures_bmc.py).
+%% =====================================================================
+\documentclass[pdflatex,sn-vancouver-num]{sn-jnl}% add 'referee' for double spacing
+
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{xcolor}
+\usepackage{booktabs}
+
+\newcommand{\AUTHOR}[1]{\textcolor{red}{[AUTHOR: #1]}}
+\newcommand{\CITE}[1]{\textcolor{blue}{[CITE: #1]}}
+\newcommand{\figfile}[1]{\IfFileExists{figures/#1.pdf}{\includegraphics[width=\textwidth]{figures/#1.pdf}}{\fbox{\parbox{0.9\textwidth}{\centering\vspace{2cm}\texttt{\detokenize{figures/#1.pdf}}\vspace{2cm}}}}}
+
+\raggedbottom
+
+\begin{document}
+
+\title[Phantom epistasis in ML interaction discovery]{Phantom epistasis in machine-learning interaction discovery: a benchmark of \textit{cis}-exclusion safeguards in the MHC}
+
+\author*[1]{\fnm{Raid} \sur{Alzubi}}\email{ralzubi@kfu.edu.sa}
+
+\affil*[1]{\orgdiv{Department of Computer Science, Faculty of Computer Science and Information Technology}, \orgname{King Faisal University}, \orgaddress{\city{Al-Ahsa}, \country{Saudi Arabia}}}
+
+\abstract{\textbf{Background:} Machine-learning (ML) methods, including SHAP interaction values, are increasingly used to search genotypes for SNP--SNP interactions. When an untyped high-effect variant lies in long-range linkage disequilibrium (LD), two SNPs that each tag it imperfectly fit better jointly than additively (phantom epistasis). How ML tools behave under it, and which simple safeguards work, has not been benchmarked. \textbf{Results:} We compared four ML approaches with the standard 4-df likelihood-ratio test, with and without excluding \textit{cis} pairs by genotype-derived LD regions, distance windows or chromosome, in synthetic data, real genotypes with simulated phenotypes (1,884 individuals, 10,042 SNPs) and ankylosing spondylitis (AS) data. In 1,000 null replicates on real genotypes with a strong untyped MHC variant, the unfiltered test made a false selection in 41.7\% of replicates and a 1-Mb window, PLINK's case-only default, in 19.5\%; LD-region, 5- and 10-Mb and inter-chromosomal exclusions gave 6.9--7.2\% (nominal 5\%), as did the unfiltered test without an untyped variant (5.4--6.9\% in two runs). This small excess came from asymptotic $p$-values, not from screening: with tail-accurate bootstrap $p$-values it fell to 2.6--3.8\%. The same exclusions reduced phantom pairs in SHAP and tree rankings to near zero; these rankings then ordered true interactions at least as well as the test but gave no calibrated threshold. After marginal screening, power was 0.07--0.10 for large effects and zero for smaller ones ($\beta_{\text{epi}}=0.5$); a screening-free inter-chromosomal scan detected a planted centred-product interaction that screening missed, but not an exclusive-or interaction. In AS, the unfiltered test selected 1,009 pairs, 99.8\% within the MHC; conditioning on seven MHC signals removed 911 of 912 significant MHC--MHC interactions, and an exhaustive scan found no inter-chromosomal pair. \textbf{Conclusions:} ML interaction scores are as vulnerable to phantom epistasis as classical tests. Near high-effect loci, \textit{cis} pairs should be excluded (at least 5\,Mb apart or on different chromosomes) before interaction scores are interpreted; a 1-Mb window is not enough. Conditioning on lead signals was effective in AS but was not evaluated in simulation. All analyses are implemented in the open-source package phantomepi.}
+
+\keywords{Epistasis, Gene--gene interaction, Linkage disequilibrium, Phantom epistasis, Machine learning, SHAP, Ankylosing spondylitis, HLA-B27}
+
+\maketitle
+
+\section{Background}
+Interaction between genetic variants, or epistasis, is an appealing explanation for part of the heritability that additive models leave unexplained \cite{manolio2009}. Testing all SNP pairs is statistically and computationally expensive, so the field has turned to machine learning: information-theoretic synergy measures, penalised regression on product terms, tree ensembles, and, more recently, model-explanation tools such as SHAP interaction values \cite{niel2015,lundberg2020}. These tools are attractive because they scale and because they return ranked lists of candidate pairs that look interpretable.
+
+A statistical interaction between two observed SNPs, however, does not imply a biological interaction. When a causal variant is not genotyped, two SNPs that each tag it imperfectly can, together, tag it better than either alone. A model that combines them then fits better than an additive model, and the improvement is read as epistasis \cite{wood2014,delosCampos2019}. The problem is sharpest where LD is long-range and where one variant dominates risk. The MHC fits both conditions. In ankylosing spondylitis (AS), a highly heritable disease \cite{brown1997}, HLA-B27 is carried by more than 80\% of cases, but only a minority of carriers develop the disease \cite{igas2013}, and fine-mapping has revealed several further MHC signals \cite{cortes2015}. Genuine gene--gene interaction also exists in AS: ERAP1 variants affect risk only in HLA-B27-positive individuals \cite{evans2011}, and further HLA--ERAP1 epistasis has been reported \cite{cortes2015}. AS is therefore a setting in which genuine and spurious interaction can both occur.
+
+The phenomenon has been described for classical statistical tests \cite{wood2014,delosCampos2019,hemani2021,wei2014}, and de los Campos et al.\ showed that its rate increases with sample size \cite{delosCampos2019}. There is, however, little systematic evidence on how widely used ML and explainable-AI interaction tools behave under it. This matters because such tools are often applied without a formal test, and their rankings are read as candidate biology. The problem arose during our own analysis of an AS case--control dataset.
+
+This paper is a benchmark. Our contributions are:
+(i) a benchmark, with known ground truth, of four ML and explainable-AI interaction-discovery approaches and of the standard main-effect-adjusted likelihood-ratio test under phantom epistasis, in synthetic data and on real genotypes with real LD;
+(ii) a comparison of \textit{cis}-exclusion safeguards (genotype-derived LD regions, distance windows of 1, 5 and 10\,Mb, and an inter-chromosomal restriction) combined with the standard main-effect-adjusted test and applied to every method, evaluated in 1,000 null replicates per setting, with a decomposition of where power is lost;
+(iii) an application to ankylosing spondylitis that shows the same failure pattern on real data and tests the phantom interpretation directly by conditioning on the MHC signals;
+(iv) the open-source Python package phantomepi, which applies the exclusion rules, the calibrated tests and conditioning to genotype data or to PLINK BOOST output, together with scripts that reproduce every table and figure.
+
+\subsection{Statistical tests for epistasis} Exhaustive pairwise testing with logistic regression or contingency-table statistics is the reference approach in genome-wide studies \cite{wan2010,purcell2007,cordell2009,wei2014}, accelerated on graphics processors \cite{kamthong2012}; Bayesian partition models \cite{zhang2007beam} and marginal epistasis tests that avoid an explicit pairwise search \cite{crawford2017} are alternatives, and reviews compare the many available methods \cite{vansteen2012,ritchie2018}. PLINK's \texttt{--fast-epistasis} applies the Ueki--Cordell corrections by default and offers a joint-effects test \cite{ueki2012,chang2015}, and PLINK 2 can fit genotype-by-covariate interaction terms with covariates in \texttt{--glm}. The test we use, a comparison of the saturated nine-cell model with a model containing genotypic main effects, is the standard 4-df interaction test \cite{marchini2005,cordell2009}; BOOST implements an equivalent log-linear test \cite{wan2010}. Ueki and Cordell showed that several interaction statistics are sensitive to main effects when the loci are in LD \cite{ueki2012}. Screening SNPs on marginal association before testing interactions can increase power \cite{kooperberg2008}, and its validity depends on approximate independence between the screening and the test statistics \cite{dai2012}. These methods control error rates under their assumptions but not under confounding by untyped variants.
+
+\subsection{Machine-learning interaction discovery} Information-theoretic measures such as interaction information or synergy \cite{moore2006}, multifactor dimensionality reduction \cite{ritchie2001} and its model-based extension MB-MDR \cite{cattaert2011}, penalised regression on pairwise products \cite{wu2009}, including hierarchical lasso variants \cite{bien2013,lim2015}, split co-occurrence in tree ensembles \cite{wright2016}, iterative random forests with stability guarantees \cite{basu2018}, and SHAP interaction values \cite{lundberg2020} are widely used, and interaction maps have been extracted from neural networks of regulatory sequence \cite{greenside2018}. Variable selection with error control is available through stability selection \cite{meinshausen2010} and model-X knockoffs \cite{candes2018}, including knockoffs for genotypes \cite{sesia2019}, but these have rarely been applied to interaction terms. Neural-network approaches detect interactions from learned weights \cite{tsang2018} or attention \cite{graca2024}, and explainable deep-learning frameworks for genotype data have been proposed \cite{mieth2021,vanhilten2021}. Random-forest importance measures, in turn, do not separate interactions from marginal effects \cite{wright2016}. Most of these methods are evaluated on simulations without untyped high-effect variants.
+
+\subsection{Phantom epistasis} Apparent interaction produced by incomplete tagging of untyped variants was demonstrated for gene-expression epistasis: many interactions reported by Hemani et al. \cite{hemani2014}, a study later retracted, were explained by a single sequenced third variant \cite{wood2014}, and confounding by LD with \textit{cis}-eQTLs explained most \textit{cis}-regulatory interactions in a further study \cite{fish2016}; later work showed that this mechanism can also act between unlinked loci \cite{hemani2021}, and formalised the conditions under which imperfect LD generates phantom epistasis, including its growth with sample size \cite{delosCampos2019}. Proposed remedies include conditioning on the lead signal or local haplotypes, restricting tests to distant or inter-chromosomal pairs, and replication in independent data \cite{wood2014,delosCampos2019,hemani2021,wei2014,fish2016}. A distance restriction has a long precedent: PLINK skips pairs closer than 1\,Mb by default in its case-only test, which assumes linkage equilibrium \cite{purcell2007,chang2015}. In the MHC, conditioning on classical HLA alleles imputed with SNP2HLA, HIBAG or HLA*IMP \cite{jia2013,zheng2014,dilthey2013} is a further remedy. LD pruning before an epistasis scan is common in practice, but it removes only one SNP of each strongly correlated pair; phantom pairs consist of SNPs in weak LD with each other that each tag the untyped variant, so pruning is not expected to remove them, and we did not evaluate it. Statistical interaction is also scale-dependent \cite{wei2014}, and interactions can inflate heritability estimates without being detectable \cite{zuk2012}. LD blocks can be defined from genotypes by haplotype-block methods \cite{gabriel2002} or by approximately independent LD blocks \cite{berisa2016}.
+
+\subsection{What this benchmark adds} We do not propose a new interaction test or a new exclusion rule; distance and inter-chromosomal restrictions are already recommended \cite{wei2014,delosCampos2019}. That ML scores respond to phantom epistasis is expected, because phantom epistasis is a genuine statistical interaction among the observed SNPs. What has not been measured is how large the effect is for widely used ML and explainable-AI tools, which exclusion rules are sufficient in a region with long-range LD such as the MHC, whether exclusion makes ML rankings usable, and what each safeguard costs in power. We quantify these on real genotypes with ground truth and release the code as a reusable tool.
+
+% =====================================================================
+\section{Methods}
+\subsection{Data}
+
+Genotype data came from the Wellcome Trust Case Control Consortium (WTCCC) and the Australo-Anglo-American Spondyloarthritis Consortium (TASC) association scan of nonsynonymous SNPs \cite{wtccc_tasc2007}. Cases were taken from the European Genome-phenome Archive (EGA) dataset EGAD00000000010 (WTCCC1 project, ankylosing spondylitis samples) and controls from dataset EGAD00000000014 (WTCCC1 project, 1958 British Birth Cohort). In that study, samples were genotyped on a custom Illumina Infinium array of about 15,000 mainly nonsynonymous SNPs, supplemented with tag SNPs for the MHC \cite{wtccc_tasc2007}. We first removed, from both datasets, the samples and SNPs listed in the exclusion files distributed with the WTCCC data. After these exclusions 942 cases remained, and the same number of controls was sampled at random from the 1958 British Birth Cohort to obtain a balanced design. The analysis dataset contains 1,884 participants, 942 AS cases and 942 controls, genotyped at 12,419 SNPs coded as allele counts (0, 1, 2). The overall missing-genotype rate was 0.000414.
+
+\subsection{Annotation}
+
+We retrieved chromosome, GRCh38 position and gene annotation for every rsID through the NCBI E-utilities \texttt{esummary} service (database \texttt{snp}). All 12,247 rsIDs were annotated and 11,566 mapped to at least one gene. We defined the extended MHC as chromosome 6, 25--34\,Mb (GRCh38; 943 SNPs after QC). This position-based definition was used for association, conditional and variance analyses, for the semi-synthetic benchmark and for classifying reported pairs. The exploratory HLA-B27 proxy analyses in Additional file 1, which were run before annotation was available, used the LD-graph region containing rs3915971 (937 SNPs) instead; the two definitions differ by six SNPs. Positions were not used by the LD-graph rule or by the tests themselves; they were used by the distance-window and inter-chromosomal rules and for evaluation. The terms used for pairs are defined in Table~\ref{tab:terms}; \textit{cis} does not carry its eQTL meaning.
+
+\subsection{Quality control}
+
+All QC steps used genotypes and case--control status only through the tests named here. We removed SNPs that failed Hardy--Weinberg equilibrium in controls ($\chi^2$, 1 df, $p<10^{-6}$; 178 SNPs) or showed differential missingness between cases and controls (two-proportion $z$-test, $p<10^{-5}$; none). A later check with Fisher's exact test, which is valid for such small counts, also found no SNP at $p<10^{-5}$ or after Bonferroni correction. We then removed 219 SNPs that were non-autosomal or had no mapped position, including 52 on chromosome X, because X-linked genotypes partly encode sex and AS is more common in men \cite{evans2011,igas2013}. No sex covariate was available in the analysis file. In a later check of all 175 SNPs annotated to chromosome X in the raw data, 56\% of cases and 40\% of controls had no heterozygous X call, a pattern consistent with a mixed-sex sample with more men among cases; sex could therefore be inferred, but we did not infer it or adjust for it. Within each analysis we further required missingness $\le 0.20$ and minor-allele frequency $\ge 0.01$. The final dataset contained 10,042 autosomal SNPs. Missing genotypes were imputed with the per-SNP median; because the median does not use labels, it was computed on all samples. Missingness differed markedly by status. Before QC (12,419 SNPs) the mean per-sample missing rate was 0.00082 in cases and 0.00001 in controls, with 9,576 and 104 missing calls in 3,465 and 42 SNPs; 880 of 942 cases and 59 of 942 controls had at least one missing call, and the 10\% of cases with most missing calls carried 52\% of them (Additional file 1, Table S8). The difference points to separate genotyping or processing of cases and controls. Treating missing calls as missing (pairwise deletion) instead of imputing them changed almost nothing in the interaction analyses (below).
+
+\subsection{LD-graph regions}
+
+We standardised every SNP and computed all pairwise squared correlations $r^2$ in blocks of 1,000 SNPs. SNPs were connected when $r^2 > 0.05$, and each connected component of the resulting graph was treated as one LD region. Because a chain of moderately correlated SNPs links distant members of the same haplotype block, two SNPs can share a region even when their direct $r^2$ is small. The graph uses genotypes only (no labels), so it was computed once on all samples. We tested thresholds of 0.02, 0.05, 0.10 and 0.20 in sensitivity analyses. On this sparse array (about one SNP per 300\,kb outside the MHC) most components are small; on dense arrays adjacent SNPs almost always exceed $r^2=0.05$, so we expect components to chain along chromosomes and the exclusion to approach an inter-chromosomal restriction; this is a prediction that we did not test. By design the safeguard discards all within-region (\textit{cis}) epistasis.
+
+\subsection{Population structure}
+
+We computed the first 10 principal components (PCs) by singular-value decomposition of standardised non-MHC genotypes. PCs were used as covariates in single-SNP association tests and in the B27-proxy analyses. As a check for population structure or batch effects, we predicted case status from the 10 PCs alone, and from non-MHC SNPs alone with an elastic-net logistic regression (mixing 0.5, $C=0.05$, top 1,000 SNPs selected inside each of 5 folds).
+
+\subsection{Evaluated pipeline}
+
+Fig.~\ref{fig:framework} summarises the pipeline used to evaluate the tests and the exclusion rules.
+
+\begin{figure}[!htbp]
+\centering
+\figfile{Fig1_framework}
+\caption{\textbf{Overview of the evaluated pipeline.} Genotype QC; LD-graph regions from genotypes ($r^2>0.05$, connected components); region-capped candidate selection ($\chi^2$ ranking, at most 20 SNPs per region); pair filters (all nine cells $\ge3$, direct $r^2<0.5$); exclusion of pairs within the same region; main-effect-adjusted 4-df and 1-df likelihood-ratio tests with Benjamini--Hochberg control. Steps marked with an asterisk (LD-graph regions and same-region exclusion) remove \textit{cis} pairs without an external genetic map.}
+\label{fig:framework}
+\end{figure}
+
+\paragraph{Candidate selection.} SNPs were ranked by the $\chi^2$ statistic of association with case status. The plain variant takes the top 200. The region-capped variant walks down the same ranking but admits at most 20 SNPs from any LD region, so that one dominant region cannot fill the candidate set.
+
+\paragraph{Pair filters.} For every candidate pair we built the $3\times3$ table of genotype combinations with case counts. A pair was testable when all nine cells contained at least 3 samples and the direct $r^2$ between the two SNPs was below 0.5.
+
+\paragraph{Main-effect-adjusted tests.} The test is the standard saturated-versus-genotypic interaction test \cite{cordell2009,marchini2005}, equivalent to the log-linear test of BOOST \cite{wan2010}. For each pair we fitted, by iteratively reweighted least squares on the nine aggregated cells, a logistic model with genotypic main effects (intercept and two indicators per SNP, 5 parameters). The 4-df test (M3) compares this model with the saturated nine-cell model. The 1-df test (M3b) compares it with the same model plus the product $g_A g_B$. $p$-values were taken from the asymptotic $\chi^2$ distribution, adjusted by the Benjamini--Hochberg procedure, and pairs with $q<0.05$ were selected. Candidates were screened on marginal association in the same data; this two-stage design is valid when the screening and interaction statistics are approximately independent \cite{kooperberg2008,dai2012}, which we did not verify formally. The 1-df test is referred to as M3b.
+
+\paragraph{\textit{Cis} exclusion.} Before multiple-testing correction, pairs whose SNPs belong to the same LD-graph region were removed. The unfiltered 4-df test on the same candidates is reported as M2, so the comparison of M2 with M3 isolates the effect of the exclusion for the likelihood-ratio test. In the factorial comparison (below), every exclusion rule was applied to every method; the complete factorial results for all scenarios, rules and methods are in Additional files 2 and 3.
+
+\subsection{Comparator methods}
+
+\textbf{M1, information-theoretic synergy.} Synergy was defined as $\mathrm{IG}(A,B) - \mathrm{IG}(A) - \mathrm{IG}(B) - 2/n$, with information gain computed from genotype--phenotype tables. The 100 testable pairs with the largest synergy were each tested with 100 label permutations, recomputing all three information-gain terms under each permutation; pairs with permutation $p<0.05$ were selected.
+\textbf{M4, tree split co-occurrence.} A gradient-boosting classifier (scikit-learn; 200 trees, depth 3, learning rate 0.05, subsample 0.8) was fitted on the candidates. Each pair was scored by the sum, over all parent--child split pairs using the two SNPs, of the child node's weighted impurity decrease.
+\textbf{M5, L1-penalised products.} An L1 logistic regression (liblinear, $C=0.05$) was fitted on standardised main effects and the products of all testable pairs; pairs with non-zero coefficients were selected and ranked by absolute coefficient.
+\textbf{M6, SHAP interaction values.} An XGBoost classifier (300 trees, depth 3, learning rate 0.05, subsample 0.8, column subsample 0.5) was fitted; SHAP interaction values were computed for 600 randomly sampled individuals and pairs were ranked by mean absolute value.
+M4 and M6 produce rankings only and were evaluated on their top 10. The comparators were run with fixed, commonly used settings rather than tuned: M1 permutes case labels and therefore tests the null of no association rather than no interaction (an invalid null for interaction, retained to represent default use), and its 100 permutations were applied without multiplicity correction; M5 used a single penalty; M4 and M6 used fixed hyperparameters. Their results therefore describe default use, not the best achievable performance of each approach; corrected or tuned versions of M1 and M5 are described below. Table~\ref{tab:terms} lists all methods and terms.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Methods and terms.} BH, Benjamini--Hochberg; LRT, likelihood-ratio test.}
+\label{tab:terms}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{2.3cm}p{9.2cm}}
+\toprule
+\multicolumn{2}{l}{\textit{Methods}} \\
+M1 & Information-gain synergy, label permutation (default use; tests no association) \\
+M1b & Synergy, parametric bootstrap under main effects (200 draws), BH \\
+M2 & 4-df LRT on cell counts (saturated vs genotypic main effects), no exclusion, BH \\
+M3 / M3b & 4-df / 1-df (product term) LRT with the LD-graph exclusion, BH \\
+M4 & Gradient-boosting split co-occurrence (ranking only) \\
+M5 / M5cv & L1 logistic regression on products, fixed / cross-validated penalty; non-zero coefficients selected \\
+M6 & XGBoost SHAP interaction values (ranking only) \\
+M7 / M7b & 4-df / 1-df LRT on individual data with PCs and MHC signals as covariates \\
+Exhaustive scan & PLINK BOOST on all inter-chromosomal pairs, BH or Bonferroni \\
+\midrule
+\multicolumn{2}{l}{\textit{Terms}} \\
+Phantom pair & Synthetic data: both SNPs in the same simulated block \\
+\textit{Cis} pair & Evaluation: same chromosome, $<5$\,Mb apart; LD-graph rule: same LD region \\
+\textit{Trans} pair & Any pair that is not \textit{cis} by the evaluation definition \\
+MHC--MHC pair & Both SNPs in chromosome 6, 25--34\,Mb (943 SNPs) \\
+True pair & Semi-synthetic data: each SNP within 1\,Mb of a planted SNP \\
+Power & Fraction of planted pairs whose two SNPs were selected as a pair \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Simulation studies}
+
+\paragraph{Synthetic benchmark.} Genotypes for $n=1884$ were generated from two simulated haplotypes per person, built as Markov chains along each block. An MHC-like block had 150 SNPs (copy probability 0.9) and 40 further blocks had 25 SNPs each (0.85). The untyped variant was defined as carrying the alleles at two fixed positions of the MHC-like block on the same haplotype; both positions were removed from the data, so the variant could be tagged only by combinations of neighbouring SNPs. Two epistatic pairs were planted between SNPs in different blocks, each contributing $\beta_{\text{epi}}\cdot\mathbf{1}[g_A>0 \wedge g_B>0]$ to the logit, together with five additive effects of 0.3 and the untyped-variant effect $\beta_{\text{hid}}$. The logit was centred at its median and outcomes were drawn from a Bernoulli distribution, so about half of the individuals were cases and there was no case--control ascertainment; the semi-synthetic benchmarks used the same model. Scenarios were S0 ($\beta_{\text{hid}}=3$, no epistasis), S1 ($\beta_{\text{hid}}=3$, $\beta_{\text{epi}}=1.2$) and S2 ($\beta_{\text{hid}}=0$, $\beta_{\text{epi}}=1.2$), each with 50 replicates and plain top-200 candidates. Allele frequencies of the haplotype SNPs were drawn as described in Additional file 1 (Table S5). Because the blocks are independent, the LD-graph components coincide with the simulated blocks; the synthetic benchmark therefore checks the implementation of the safeguard rather than its ability to discover LD structure, and the semi-synthetic benchmark is the main evidence.
+
+\paragraph{Sensitivity analysis.} Using the same generator we crossed $n\in\{1000, 1884, 4000\}$, $\beta_{\text{epi}}\in\{0.6, 1.2\}$ and $\beta_{\text{hid}}\in\{0, 3\}$, with 30 replicates per configuration, and ran M2, M3 and M3b at all four LD-graph thresholds. With 30 replicates, Monte Carlo standard errors of power reach about 0.06, so these runs illustrate trends rather than estimate rates.
+
+\paragraph{Semi-synthetic benchmark.} To retain real LD, we used the observed genotypes of all 1,884 participants and the 10,042 QC'd SNPs, and re-simulated phenotypes. In each replicate an MHC SNP with minor-allele frequency 0.05--0.25 (466 eligible) was chosen as the causal variant; it and every MHC SNP with $r^2>0.5$ to it were removed. Carrier status contributed $\beta_{\text{hid}}=3$ to the logit. Two epistatic pairs were drawn from non-MHC SNPs with minor-allele frequency $\ge 0.10$ on different chromosomes, plus five additive SNPs, as above. Candidates were selected with the region cap of 20. LD-graph regions were computed once on all SNPs before the causal SNP and its proxies were removed, so edges passing through the removed SNPs were retained; this may favour the filter. In the factorial and calibration analyses below, regions were recomputed after removal. We ran 50 replicates per scenario and all methods; because the factorial analyses supersede this initial benchmark, its results are given in Additional file 1 (Table S2).
+
+\paragraph{Scoring.} In synthetic data a reported pair was true if its SNPs lay in the two blocks of a planted pair and phantom if both lay in the same block. In semi-synthetic data a pair was true if each SNP lay within 1\,Mb of the corresponding planted SNP, and \textit{cis} if both SNPs lay on the same chromosome less than 5\,Mb apart. For each method we report true and phantom pairs among its top 10 (in synthetic data one planted interaction can contribute several true pairs, because any pair between its two blocks counts), the fraction of planted pairs recovered in the top 10, and, for methods that select pairs, the number selected, FDR, power and family-wise error rate (FWER; the fraction of replicates with at least one false selection). In the semi-synthetic factorial analyses, power is the fraction of planted pairs whose two SNPs were selected as a pair; this single definition is used for all semi-synthetic power values in the main text. In scenarios without planted pairs every selection is false, so FDR equals FWER.
+
+\subsection{Factorial comparison, calibration and conditioning}
+
+\paragraph{Exclusion rules.} We compared five rules for excluding pairs before testing or ranking: the LD-graph regions; distance windows of 1, 5 and 10\,Mb (pairs on the same chromosome closer than the window excluded); and an inter-chromosomal (\textit{trans}-only) rule that excludes every pair on the same chromosome. Each rule, and no exclusion, was applied to every method: for tests before Benjamini--Hochberg correction, for M1b and M5cv before testing or fitting, and for M4 and M6 by removing excluded pairs from their rankings.
+
+\paragraph{Corrected and tuned comparators.} M1b tested synergy against a parametric bootstrap under the genotypic main-effects model fitted to each pair's $3\times3$ table, so that its null hypothesis is no interaction given both main effects: case counts were redrawn as Binomial(cell size, fitted probability) 200 times, the bootstrap mean and variance were matched to a scaled $\chi^2$ distribution to obtain continuous $p$-values, and Benjamini--Hochberg correction was applied across all tested pairs. Because the scaled $\chi^2$ is fitted to the bulk of only 200 draws, its tail $p$-values at the $10^{-5}$ level needed for selection are an extrapolation, and miscalibration of M1b may reflect this implementation rather than synergy itself; we make no calibration claim for M1b. M5cv chose the L1 penalty from $C\in\{0.01, 0.05, 0.2\}$ by three-fold cross-validation (AUC) before selecting pairs with non-zero coefficients.
+
+\paragraph{Covariate-adjusted individual-level test.} M7 (4-df) and M7b (1-df) fitted logistic regressions to individual data with an intercept, ten principal components computed from standardised non-MHC SNPs, the MHC conditional signals, and the genotypic main effects of both SNPs, and compared them by likelihood ratio with models adding the interaction terms. Models were fitted by iteratively reweighted least squares with step halving and a small ridge penalty ($10^{-4}$); without covariates, M7 reproduces the cell-based test. MHC signals were selected in each dataset by forward selection with score tests, starting from the principal components, until no MHC SNP passed $0.05/n_{\text{MHC}}$ (at most ten steps).
+
+\paragraph{Semi-synthetic factorial benchmark.} We repeated the semi-synthetic design with LD-graph regions recomputed after removing the causal SNP and its proxies, in six scenarios with 100 replicates each: S0 ($\beta_{\text{hid}}=3$, no epistasis), S1 ($\beta_{\text{hid}}=3$, $\beta_{\text{epi}}=1.2$), S2 ($\beta_{\text{hid}}=0$, $\beta_{\text{epi}}=1.2$), all with joint carriage, and S3--S5 ($\beta_{\text{hid}}=1$, $\beta_{\text{epi}}=0.5$) with joint carriage, the product of standardised allele counts, and an exclusive-or pattern of carriage. For each scenario we report the variance of the interaction terms relative to the variance of the logit plus $\pi^2/3$. The 4-df and 1-df tests were also run with a minimum of ten samples per cell. The tests were run under every exclusion rule; the ML methods, M1b and M5cv with no exclusion, the LD graph and the \textit{trans}-only rule; and M7 with the LD graph only. Besides the metrics above, we computed the average precision (AUPRC) of true pairs (both SNPs within 1\,Mb of the planted SNPs) over each method's ranking of the same eligible pairs (testable and kept by the exclusion rule), so that all methods were scored against the same set of true pairs; replicates without an eligible true pair were omitted from AUPRC. We report Clopper--Pearson intervals for FWER and power (pooled over planted pairs), bootstrap intervals over replicates for AUPRC (2,000 resamples), and paired bootstrap intervals for the difference in AUPRC between each method and the 4-df test under the same rule. Power for each planted pair was decomposed into whether both SNPs entered the candidate set, whether the pair was testable, whether it survived the LD-graph exclusion, and whether it was selected.
+
+\paragraph{Null calibration.} We generated 1,000 null replicates for each of $\beta_{\text{hid}}\in\{0,1,3\}$ on the observed genotypes, with five additive SNPs (0.3 per allele) and no epistasis, regions recomputed after removal and region-capped candidates. For the 4-df and 1-df tests under every exclusion rule, and with minimum cell counts of 3, 5 and 10, we estimated the FWER with Clopper--Pearson 95\% intervals; M7 was evaluated on the first 100 replicates of each setting. Each false selection of the LD-filtered tests was characterised (chromosomes, MHC membership, smallest cell, largest $r^2$ with the causal SNP) and, in this calibration study only, re-tested with a parametric bootstrap of 2,000 tables under the main-effects model.
+
+\paragraph{Exhaustive inter-chromosomal scan.} To avoid marginal screening altogether, we tested every pair of SNPs on different chromosomes with PLINK 1.9 \texttt{--fast-epistasis boost} \cite{chang2015} after removing the causal SNP and its proxies, and applied Benjamini--Hochberg and Bonferroni correction over all inter-chromosomal pairs (about $4.7\times10^7$). This arm was run for S0 and S2--S5 (100 replicates each) and once on the AS data, where we also counted significant pairs when same-chromosome pairs were not excluded.
+
+\paragraph{Screening and the error rate of the test.} To test whether the excess error rate of the 4-df test arises from screening and testing on the same data \cite{dai2012}, we generated a further 1,000 null replicates without an untyped variant and compared four candidate designs: the usual $\chi^2$ screen on all samples; 200 SNPs drawn at random under the same region cap; screening on a random half of the samples and testing on the other half; and screening and testing on the same half, which isolates the effect of the smaller sample. Every false selection of the LD-filtered tests was re-tested with a parametric bootstrap under the main-effects model: first with $10^5$ tables, and, for selections with no bootstrap table as extreme as the observed one, again with $5\times10^5$ tables after regenerating the exact $3\times3$ table from the same random seeds, which resolves $p$-values down to $2\times10^{-6}$. Each selection was then compared with the Benjamini--Hochberg threshold it needed ($0.05\,k/m$, with $k$ selections among $m$ tested pairs in that replicate), and the FWER was recomputed counting only selections that survived.
+
+\paragraph{Data-integrity checks.} On the raw data (12,419 SNPs) we tested differential missingness per SNP with Fisher's exact test, compared sample-level missing rates between cases and controls (Mann--Whitney test), and counted heterozygous calls at SNPs annotated to chromosome X. We repeated the plain and capped interaction analyses of the AS data with missing calls treated as missing (pairwise deletion) instead of imputed with the median.
+
+\paragraph{Concordance with PLINK.} For both candidate sets of the AS application, we ran PLINK 1.9 \texttt{--fast-epistasis boost} and \texttt{--epistasis} on the same pairs and compared their $p$-values with those of our 4-df and 1-df tests (Spearman correlation of $\log_{10}p$ and overlap of Benjamini--Hochberg selections). PLINK's \texttt{--epistasis} adjusts for additive main effects, whereas our 1-df test adjusts for genotypic main effects.
+
+\paragraph{Conditioning and sensitivity analyses in AS.} All testable MHC--MHC pairs among the plain top-200 candidates that did not contain a signal SNP (10,190 pairs) were re-tested at the individual level without covariates, with ten principal components, and with the principal components and the MHC signals. Interaction between each ERAP1 SNP and each MHC signal was tested by M7 and M7b, adjusted for the principal components and the other signals. The 5,311 testable \textit{trans} pairs of the region-capped run were scanned with M7 and M7b. To assess the effect of differential missingness, we restricted the data to SNPs without a missing call in either group and recomputed the non-MHC genomic inflation factor (score tests adjusted for principal components) and the out-of-fold liability-scale $R^2$ of the MHC SNPs (L1 logistic regression, $C=0.05$, five folds).
+
+\subsection{Application of interaction methods to AS}
+
+All methods were applied to the QC'd AS data with 200 candidates, first with plain top-200 selection and then with the region cap of 20. Each reported pair was classified post hoc by its annotated positions as MHC--MHC (both SNPs in the position-based MHC), \textit{cis} (same chromosome, $<5$\,Mb) or \textit{trans}. In the agreement statistics, MHC--MHC pairs more than 5\,Mb apart counted as \textit{trans}. Because real data offer no ground truth, these classes describe where pairs lie, not whether they are phantom. We also report how well the LD-graph regions agreed with position-based \textit{cis} status.
+
+\subsection{Exploratory HLA-B27 proxy analyses}
+
+HLA-B27 was not typed. Exploratory analyses of ERAP1 effects by two imperfect HLA-B27 proxies are described in Additional file 1 (Methods S2 and Results S2); they do not support any conclusion of this paper.
+
+\subsection{Single-SNP association and MHC structure}
+
+Each SNP was tested by logistic regression adjusted for 10 PCs (likelihood-ratio test, 1 df), with Bonferroni correction across all SNPs and genomic inflation $\lambda$ computed on non-MHC SNPs. For a candidate list of 34 genes compiled from AS association studies \cite{wtccc_tasc2007,reveille2010,evans2011,igas2013} (Additional file 1, Table S3), we took the most associated SNP per gene and compared it with a within-gene Bonferroni threshold (0.05 divided by the number of SNPs typed in that gene), and additionally with a threshold corrected across the represented genes. Independent MHC signals were identified by forward stepwise conditional regression: at each step the MHC SNP with the smallest conditional $p$-value was added, until none passed $0.05/n_{\text{MHC}}=5.3\times10^{-5}$ ($n_{\text{MHC}}=943$). Signals were labelled with the nearest classical HLA gene using approximate GRCh38 gene positions (Additional file 1, Table S4).
+
+\subsection{Variance explained}
+
+Out-of-fold scores (5-fold) were produced by LightGBM (500 trees, learning rate 0.03, 15 leaves, minimum 20 samples per leaf, subsample 0.8, column subsample 0.4, L2 penalty 1) on the top 1,000 $\chi^2$-ranked SNPs selected inside each fold, separately for MHC SNPs (all 943, since fewer than 1,000 were available), non-MHC SNPs and all SNPs. The observed-scale $R^2$ was the squared correlation between the standardised log-odds score and case status, converted to the liability scale with the transformation of Lee et al. \cite{lee2012}, assuming a population prevalence of 0.005 \cite{evans2011} and the sample case fraction of 0.5.
+
+\subsection{Software and reproducibility}
+
+Analyses used Python with NumPy, SciPy, pandas, scikit-learn, LightGBM and XGBoost and matplotlib, run on Google Colab (CPU only); random seeds are fixed in the code. The package phantomepi implements LD-graph regions, distance and inter-chromosomal exclusion, region-capped screening, the cell-based and individual-level tests, conditioning on stepwise signals, and a wrapper that applies the exclusion rules to PLINK BOOST output; each analysis is a separate script in the repository described under Availability and requirements, which maps scripts to tables and figures. On Google Colab with two CPU cores, the main steps on the AS data took 3.4\,min in total with a peak memory of 1.2\,GB: the LD graph over all 10,042 SNPs took 6\,s, the tests on 5,470 candidate pairs under 1\,s, the covariate-adjusted test on 5,049 pairs 126\,s, and PLINK's BOOST test on all $5.0\times10^7$ pairs 22\,s. The code is available as described under Availability of data and materials.
+
+\subsection{Use of large language models}
+A large language model (Claude, Anthropic) was used to assist with writing and debugging the analysis code and with drafting, revising and language editing of the manuscript. The author designed the study, ran all analyses, checked every reported number against the executed outputs, and takes full responsibility for the code and the content.
+
+% =====================================================================
+\section{Results}
+\subsection{Quality control removed a high-profile artefact}
+
+Before HWE filtering, rs3881953 (PPP1R12B, chromosome 1) was the strongest association outside the MHC ($p=1.06\times10^{-13}$, OR 0.493) and one of the five most important features by SHAP. Its genotype distribution was implausible: no individual carried genotype 0 in either group (controls 469 heterozygous and 473 homozygous; cases 621 and 316), HWE $p$ was $2.6\times10^{-24}$ in controls and $5.5\times10^{-52}$ in cases, missing calls occurred only in cases (0.0053 vs 0), and no neighbouring SNP within 500\,kb was associated or correlated with it ($r^2\le0.0016$). QC removed 178 SNPs for HWE failure and 219 non-autosomal or unmapped SNPs (Additional file 1, Table S8). The marked difference in missingness between cases and controls suggests that the two groups were genotyped or processed separately.
+
+\subsection{Common interaction methods report phantom epistasis in simulation}
+
+In the synthetic benchmark (Table~\ref{tab:sim}, Fig.~\ref{fig:bench}A and C), which checks the implementation (see Methods), when no epistasis was present (S0), the unfiltered LRT (M2) selected 100.2 pairs per replicate and all ten of its top-ranked pairs were phantom. The synergy method selected 100.0 pairs and the L1 product model 343.0, all false. Among ranking-only methods, tree co-occurrence placed 6.78 and SHAP interaction values 7.70 phantom pairs in their top ten. The filtered test (M3) selected 0.02 pairs per replicate (FWER 0.02) and no phantom pair in its top ten.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Synthetic benchmark (50 replicates per scenario, $n=1884$, top-200 candidates).} Top10: mean number of true or phantom pairs among each method's ten highest-ranked pairs. Dashes: method does not select pairs or no planted pairs. M1, information-gain synergy with label permutation (default use; tests no association rather than no interaction); M2, 4-df LRT without filter; M3, 4-df LRT with LD-graph filter; M4, tree split co-occurrence; M5, L1 on product terms; M6, SHAP interaction values. Sel., pairs selected per replicate; phant., phantom.}
+\label{tab:sim}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llrrrrrrr}
+\toprule
+Scen. & Method & Top10 true & Top10 phant. & Recall@10 & Sel. & FDR & Power & FWER \\
+\midrule
+\multirow{6}{*}{S0} & M1 & 0.00 & 3.34 & -- & 100.00 & 1.000 & -- & 1.00 \\
+ & M2 & 0.00 & 10.00 & -- & 100.20 & 1.000 & -- & 1.00 \\
+ & M3 & 0.00 & 0.00 & -- & 0.02 & 0.020 & -- & 0.02 \\
+ & M4 & 0.00 & 6.78 & -- & -- & -- & -- & -- \\
+ & M5 & 0.00 & 3.20 & -- & 342.96 & 1.000 & -- & 1.00 \\
+ & M6 & 0.00 & 7.70 & -- & -- & -- & -- & -- \\
+\midrule
+\multirow{6}{*}{S1} & M1 & 4.24 & 1.22 & 0.60 & 100.00 & 0.818 & 0.90 & 1.00 \\
+ & M2 & 0.04 & 9.96 & 0.02 & 90.98 & 0.930 & 0.63 & 1.00 \\
+ & M3 & 4.86 & 0.00 & 0.66 & 2.20 & 0.109 & 0.23 & 0.20 \\
+ & M4 & 2.38 & 5.16 & 0.94 & -- & -- & -- & -- \\
+ & M5 & 1.62 & 3.20 & 0.70 & 336.56 & 0.971 & 0.98 & 1.00 \\
+ & M6 & 2.28 & 5.84 & 0.88 & -- & -- & -- & -- \\
+\midrule
+\multirow{6}{*}{S2} & M1 & 8.64 & 0.02 & 0.94 & 100.00 & 0.583 & 1.00 & 1.00 \\
+ & M2 & 8.54 & 0.04 & 0.92 & 11.80 & 0.057 & 0.83 & 0.44 \\
+ & M3 & 8.56 & 0.00 & 0.92 & 11.92 & 0.054 & 0.83 & 0.42 \\
+ & M4 & 3.34 & 0.08 & 1.00 & -- & -- & -- & -- \\
+ & M5 & 2.42 & 0.30 & 1.00 & 401.70 & 0.975 & 1.00 & 1.00 \\
+ & M6 & 5.02 & 0.18 & 1.00 & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\figfile{Fig2_benchmark}
+\caption{\textbf{Phantom epistasis in simulation.} (A) Synthetic benchmark, scenario S0 (untyped variant, no epistasis): mean number of phantom (\textit{cis}) pairs among each method's top ten, 50 replicates. (B) Same for the semi-synthetic benchmark on observed genotypes, 50 replicates. (C) Synthetic scenario S1 (planted epistasis plus untyped variant): power against FDR for methods that select pairs; dashed line, FDR 0.05.}
+\label{fig:bench}
+\end{figure}
+
+When true epistasis and the untyped variant were both present (S1), M3 ranked the most true pairs in its top ten (4.86), with no phantom pair and an FDR of 0.109, against FDRs of 0.818 (M1), 0.930 (M2) and 0.971 (M5). Its power was lower, 0.23, against 0.90 for M1, 0.63 for M2 and 0.98 for M5, whose high power came at near-complete loss of specificity. Without the untyped variant (S2), M2 and M3 behaved almost identically (FDR 0.057 and 0.054; power 0.83 for both), showing that the \textit{cis} filter costs nothing in this design when no phantom signal exists.
+
+\subsection{Phantom selections grow with sample size}
+
+Consistent with de los Campos et al. \cite{delosCampos2019}, in the sensitivity analysis with the untyped variant and $\beta_{\text{epi}}=1.2$ (Fig.~\ref{fig:sens}; Additional file 1, Table S9) M2 selected 31.3, 90.7 and 204.6 pairs at $n=1000$, 1,884 and 4,000, with FDR between 0.758 and 0.909. M3 selected no phantom pair in any configuration, with FDR of 0.038, 0.033 and 0.077; the last exceeds the 0.05 target and comes from 30 replicates. Its power rose from 0.067 to 0.25 and 0.917 (Monte Carlo standard errors up to about 0.06). Without the untyped variant M3 power was 0.217, 0.733 and 1.0, so at $n=1884$ the untyped variant reduced power roughly threefold. Weak epistasis ($\beta_{\text{epi}}=0.6$) was detected with power of 0.283 or less in every configuration. Results were identical across LD-graph thresholds from 0.02 to 0.20, as expected with independent simulated blocks. The 1-df test (M3b) had higher power than M3 at $n=1884$ with the untyped variant (0.367 vs 0.25) but lower power at $n=4000$ (0.833 vs 0.917) and without the untyped variant at $n=1884$ (0.65 vs 0.733). Power for the same configuration differed between the main synthetic benchmark (0.83, scenario S2) and the sensitivity analysis (0.733); these runs used different random seeds and replicate numbers (50 and 30), and the difference is within about 1.5 Monte Carlo standard errors. Full results are in Additional file 1 (Table S1).
+
+\begin{figure}[!htbp]
+\centering
+\figfile{Fig3_sensitivity}
+\caption{\textbf{Effect of sample size.} Synthetic data, $\beta_{\text{epi}}=1.2$, 30 replicates per point. (A) Pairs selected per replicate and (B) FDR with an untyped variant ($\beta_{\text{hid}}=3$); dashed line, FDR 0.05. (C) Power of M3 and M3b with (solid) and without (dotted) the untyped variant.}
+\label{fig:sens}
+\end{figure}
+
+\subsection{The pattern holds with real LD, at lower power}
+
+In an initial semi-synthetic benchmark on the observed genotypes (50 replicates; Fig.~\ref{fig:bench}B; Additional file 1, Table S2), the phantom signal was weaker than in synthetic data but present: in S0, the unfiltered test selected at least one false pair in 38\% of replicates, mostly \textit{cis}, and tree co-occurrence and SHAP placed 1.88 and 1.90 phantom pairs in their top ten. With real LD, the LD-graph threshold mattered: phantom pairs entered the set of pairs selected by M3 at $r^2=0.20$, whereas thresholds of 0.02--0.10 gave no phantom selection (a few phantom pairs could still appear among top-ranked pairs). The factorial and calibration analyses below repeat this comparison with regions recomputed after removing the causal variant, more replicates and all exclusion rules.
+
+\subsection{The exclusion, not the test, removes phantom pairs; a 1-Mb window does not}
+
+In 1,000 null replicates on the observed genotypes (Table~\ref{tab:calib}), a strong untyped variant ($\beta_{\text{hid}}=3$) raised the FWER of the unfiltered 4-df test to 0.417, with 12.4 false pairs per replicate. The LD-graph exclusion reduced it to 0.069, the same as the FWER of the unfiltered test with no untyped variant (0.069; nominal level 0.05), and inter-chromosomal and 5- or 10-Mb exclusions gave 0.070--0.072. A 1-Mb window, the default gap of PLINK's case-only test \cite{chang2015}, left a FWER of 0.195 (2.9 false pairs per replicate), because LD in the extended MHC reaches beyond 1\,Mb. With a weaker untyped variant ($\beta_{\text{hid}}=1$), every exclusion rule returned the FWER to 0.060--0.065 from 0.102 without exclusion.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Null calibration on the observed genotypes (1,000 replicates per column; M7, 100).} Entries are FWER, the fraction of replicates with at least one selected pair (BH $q<0.05$), with Clopper--Pearson 95\% intervals; nominal level 0.05. $\beta_{\text{hid}}$, effect of the untyped MHC variant on the logit. Region-capped candidates; LD-graph regions recomputed after removing the causal SNP and its proxies.}
+\label{tab:calib}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccc}
+\toprule
+Test and exclusion & $\beta_{\text{hid}}=0$ & $\beta_{\text{hid}}=1$ & $\beta_{\text{hid}}=3$ \\
+\midrule
+4-df, none & 0.069 (0.054--0.087) & 0.102 (0.084--0.122) & 0.417 (0.386--0.448) \\
+4-df, 1-Mb window & 0.069 (0.054--0.087) & 0.065 (0.051--0.082) & 0.195 (0.171--0.221) \\
+4-df, 5-Mb window & 0.069 (0.054--0.087) & 0.062 (0.048--0.079) & 0.070 (0.055--0.088) \\
+4-df, 10-Mb window & 0.070 (0.055--0.088) & 0.061 (0.047--0.078) & 0.070 (0.055--0.088) \\
+4-df, \textit{trans}-only & 0.071 (0.056--0.089) & 0.060 (0.046--0.077) & 0.072 (0.057--0.090) \\
+4-df, LD graph (M3) & 0.068 (0.053--0.085) & 0.063 (0.049--0.080) & 0.069 (0.054--0.087) \\
+4-df, LD graph, $\ge10$ per cell & 0.064 (0.050--0.081) & 0.055 (0.042--0.071) & 0.053 (0.040--0.069) \\
+1-df, none & 0.058 (0.044--0.074) & 0.097 (0.079--0.117) & 0.405 (0.374--0.436) \\
+1-df, LD graph (M3b) & 0.059 (0.045--0.075) & 0.054 (0.041--0.070) & 0.054 (0.041--0.070) \\
+1-df, LD graph, $\ge10$ per cell & 0.047 (0.035--0.062) & 0.046 (0.034--0.061) & 0.047 (0.035--0.062) \\
+M7, LD graph (100 replicates) & 0.05 (0.02--0.11) & 0.10 (0.05--0.18) & 0.10 (0.05--0.18) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Applying the same rules to every method in 100 replicates of the semi-synthetic null S0 showed that the exclusion reduced phantom pairs in ML rankings to near zero as well (Table~\ref{tab:fact}; Fig.~\ref{fig:bench}B). Without exclusion, SHAP and tree co-occurrence placed 2.01 and 1.65 \textit{cis} pairs in their top ten; with the LD graph, 0.04 each, and with the \textit{trans}-only rule none. The unfiltered 4-df test made a false selection in 47\% of replicates (95\% CI 37--57\%), the 1-Mb window in 24\% (16--34\%), and the LD-graph, 5-Mb and \textit{trans}-only rules in 10\% (5--18\%); the 1-df test gave 4--5\% under these three rules. The selecting comparators did not become calibrated: M1b still made a false selection in 22--24\% of replicates with the LD graph or the \textit{trans}-only rule, and L1 regression, tuned or not, selected 358--470 pairs per replicate with a false selection in every replicate. L1 selection is not designed for error control, and calibrated alternatives such as stability selection \cite{meinshausen2010} or knockoffs \cite{candes2018} were not evaluated. Because top-ten counts depend on an arbitrary cut-off, we treat the average precision on the same eligible pairs (below) as the primary ranking metric.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Factorial comparison in the semi-synthetic null S0 ($\beta_{\text{hid}}=3$; 100 replicates).} Selecting methods: pairs selected per replicate, with FWER in brackets. Ranking methods: \textit{cis} pairs (same chromosome, $<5$\,Mb) among the top ten. Without exclusion, 10.76 of the 4-df, 13.55 of the 1-df and 14.08 of the M1b selections were \textit{cis}. M1 represents default use and tests an invalid null (no association). --, not run under this rule. All values, with confidence intervals, are in Additional file 2.}
+\label{tab:fact}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lccccc}
+\toprule
+Method & None & 1 Mb & 5 Mb & LD graph & \textit{Trans}-only \\
+\midrule
+M2/M3, 4-df test & 11.52 [0.47] & 1.74 [0.24] & 0.10 [0.10] & 0.10 [0.10] & 0.11 [0.10] \\
+4-df, $\ge10$ per cell & 6.64 [0.41] & 0.83 [0.17] & 0.03 [0.03] & 0.03 [0.03] & 0.03 [0.03] \\
+M3b, 1-df test & 14.50 [0.45] & 2.23 [0.19] & 0.05 [0.05] & 0.05 [0.05] & 0.04 [0.04] \\
+1-df, $\ge10$ per cell & 8.41 [0.42] & 1.13 [0.17] & 0.04 [0.04] & 0.04 [0.04] & 0.04 [0.04] \\
+M7, covariate-adjusted 4-df & -- & -- & -- & 0.12 [0.10] & -- \\
+M7b, covariate-adjusted 1-df & -- & -- & -- & 0.05 [0.05] & -- \\
+M1, synergy, permutation (default use) & 99.38 [1.00] & -- & -- & 99.04 [1.00] & 98.90 [1.00] \\
+M1b, synergy, bootstrap null & 15.28 [0.77] & -- & -- & 0.45 [0.24] & 0.35 [0.22] \\
+M5, L1, fixed penalty & 363.8 [1.00] & -- & -- & 363.8 [1.00] & 357.6 [1.00] \\
+M5cv, L1, tuned & 470.2 [1.00] & -- & -- & 466.0 [1.00] & 449.6 [1.00] \\
+\midrule
+M4, tree co-occurrence (top 10) & 1.65 & -- & -- & 0.04 & 0 \\
+M6, SHAP interaction (top 10) & 2.01 & -- & -- & 0.04 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The excess error rate of the test comes from asymptotic $p$-values, not from screening}
+
+Without an untyped variant or any exclusion, the 4-df test exceeded its nominal FWER in the calibration study (0.069; 95\% CI 0.054--0.087; Table~\ref{tab:calib}); with the LD-graph exclusion the value was 0.068. The false selections were \textit{trans} pairs outside the MHC (median largest $r^2$ with the causal SNP 0.0007), so the excess is not related to phantom epistasis. In an independent set of 1,000 replicates of the same design (Table~\ref{tab:screen}), the FWER was 0.054 (0.041--0.070). Removing the dependence between screening and testing did not reduce it: with randomly drawn candidates the 4-df FWER was 0.074 (0.059--0.092), and with screening and testing on different halves of the sample 0.075 (0.059--0.093); the 1-df test exceeded 0.05 with split samples (0.066). Tail-accurate $p$-values explained the excess. Of the 701 false selections, 336 (48\%) did not reach the Benjamini--Hochberg threshold they needed once their $p$-values were computed by parametric bootstrap, whose $p$-values were a median 1.7--3.1 times larger than the asymptotic ones. With these $p$-values the FWER was 0.026--0.035 for the 4-df test and 0.027--0.038 for the 1-df test in every design (Table~\ref{tab:screen}), so the test with tail-accurate $p$-values is slightly conservative. The asymptotic $\chi^2$ approximation in sparse $3\times3$ tables is therefore the cause; the same approximation is used by BOOST and PLINK. In 100 replicates per setting, M7 had FWER of 0.05--0.10 with wide intervals, so its calibration is not established and we make no calibration claim for it.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{FWER of the LD-filtered tests by candidate design (null, no untyped variant; 1,000 replicates per design).} Asymptotic, Benjamini--Hochberg selection with asymptotic $p$-values; Tail-accurate, counting only selections whose parametric-bootstrap $p$-value (up to $5\times10^5$ tables) met the threshold they needed. Clopper--Pearson 95\% intervals. $\chi^2$, top-200 SNPs by marginal $\chi^2$ on all samples (5,857 tested pairs on average); Random, 200 SNPs drawn at random (8,598); Split, screened on one half of the sample and tested on the other (4,026); Half, screened and tested on the same half (4,046). $\ge10$, asymptotic $p$-values with at least ten samples per cell.}
+\label{tab:screen}
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{4-df test} & \multicolumn{2}{c}{1-df test} & \multicolumn{2}{c}{$\ge10$ per cell} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Design & Asymptotic & Tail-accurate & Asymptotic & Tail-accurate & 4-df & 1-df \\
+\midrule
+$\chi^2$ screen & 0.054 (0.041--0.070) & 0.026 (0.017--0.038) & 0.048 (0.036--0.063) & 0.029 (0.020--0.041) & 0.055 & 0.053 \\
+Random & 0.074 (0.059--0.092) & 0.035 (0.024--0.048) & 0.051 (0.038--0.067) & 0.027 (0.018--0.039) & 0.063 & 0.054 \\
+Split sample & 0.075 (0.059--0.093) & 0.034 (0.024--0.047) & 0.066 (0.051--0.083) & 0.038 (0.027--0.052) & 0.055 & 0.056 \\
+Half sample & 0.067 (0.052--0.084) & 0.032 (0.022--0.045) & 0.060 (0.046--0.077) & 0.032 (0.022--0.045) & 0.062 & 0.061 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{With the exclusion, ML rankings are informative but not calibrated}
+
+Once excluded pairs were removed and all methods were scored on the same eligible pairs, ML rankings ordered planted interactions as well as or better than the tests (Table~\ref{tab:rank}). In S2, tree co-occurrence had a higher average precision than the 4-df test (difference 0.063; 95\% CI 0.005--0.124), and SHAP did not differ from it (0.019; $-0.033$ to 0.069); in S1 neither difference was significant. The 1-df test and both tests with ten samples per cell ranked true pairs worse than the 4-df test, and M7 did not differ from it. The rankings provide no threshold, and the selecting ML methods did not control false selections: L1 regression, tuned or not, recovered the most planted pairs (Table~\ref{tab:decomp}) but made a false selection in every replicate of every scenario.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Ranking quality with the LD-graph exclusion (semi-synthetic factorial, 100 replicates).} AUPRC, average precision of true pairs over each method's ranking of the same eligible pairs, with bootstrap 95\% intervals over the 65 (S1) and 69 (S2) replicates that had an eligible true pair; $\Delta$, paired difference from the 4-df test (M3).}
+\label{tab:rank}
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{S1 ($\beta_{\text{hid}}=3$, $\beta_{\text{epi}}=1.2$)} & \multicolumn{2}{c}{S2 ($\beta_{\text{hid}}=0$, $\beta_{\text{epi}}=1.2$)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Method & AUPRC & $\Delta$ vs M3 & AUPRC & $\Delta$ vs M3 \\
+\midrule
+M3, 4-df test & 0.192 (0.122--0.270) & -- & 0.199 (0.128--0.275) & -- \\
+M3b, 1-df test & 0.157 (0.094--0.234) & $-0.035$ ($-0.072$, $-0.006$) & 0.177 (0.110--0.252) & $-0.022$ ($-0.045$, $-0.002$) \\
+4-df, $\ge10$/cell & 0.140 (0.087--0.203) & $-0.052$ ($-0.113$, $-0.001$) & 0.138 (0.087--0.197) & $-0.061$ ($-0.123$, $-0.010$) \\
+1-df, $\ge10$/cell & 0.117 (0.066--0.180) & $-0.075$ ($-0.133$, $-0.029$) & 0.113 (0.064--0.168) & $-0.086$ ($-0.146$, $-0.033$) \\
+M7, adjusted 4-df & 0.184 (0.118--0.257) & $-0.008$ ($-0.041$, 0.016) & 0.201 (0.130--0.275) & 0.002 ($-0.005$, 0.010) \\
+M1b, synergy & 0.175 (0.116--0.247) & $-0.017$ ($-0.037$, 0.000) & 0.209 (0.145--0.281) & 0.010 ($-0.004$, 0.025) \\
+M5cv, L1, tuned & 0.142 (0.088--0.204) & $-0.051$ ($-0.106$, $-0.004$) & 0.144 (0.092--0.200) & $-0.055$ ($-0.107$, $-0.009$) \\
+M4, trees & 0.224 (0.162--0.291) & 0.032 ($-0.028$, 0.095) & 0.262 (0.197--0.333) & 0.063 (0.005, 0.124) \\
+M6, SHAP & 0.209 (0.150--0.273) & 0.017 ($-0.039$, 0.070) & 0.218 (0.159--0.284) & 0.019 ($-0.033$, 0.069) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Power is lost at candidate screening; a screening-free scan recovers a product interaction that screening misses}
+
+Following each planted pair through the pipeline (Table~\ref{tab:decomp}) showed where power was lost. In S2, a third of the planted pairs had both SNPs among the 200 candidates; almost all of these were testable and none was removed by the LD-graph exclusion, and the 4-df test and M7 selected 0.10 of all planted pairs, the 1-df test 0.06. With the strong untyped variant (S1), a quarter of planted pairs entered the candidate set and the 4-df test selected 0.07. With $\beta_{\text{epi}}=0.5$ (S3--S5), 7\% of joint-carriage pairs, 1\% of exclusive-or pairs and no product pair entered, and no test selected any, although the product interaction explained as much variance as the strong joint-carriage effect in S2; centred products and exclusive-or patterns have little marginal association, which the $\chi^2$ screen requires. Requiring ten samples per cell cost a further 14--25\% of power for the 4-df test (Table~\ref{tab:decomp}) and 25--50\% for the 1-df test (Additional file 2).
+
+Removing the screen changed this picture for one interaction form. The exhaustive inter-chromosomal scan detected every planted centred-product interaction in S4 (power 1.00, 95\% CI 0.98--1.00, under both Bonferroni and Benjamini--Hochberg correction), which no screened method found; its FWER was 0.05 with Bonferroni and 0.22 with Benjamini--Hochberg, which controls the false discovery rate rather than the FWER when true pairs are present. It did not detect the exclusive-or interaction (S5), which also lacks marginal effects, and the S4 product interaction explained about five times as much variance as the S3 and S5 interactions (Table~\ref{tab:decomp}), so the contrast between forms is confounded with effect size. For joint carriage, the burden of $4.7\times10^7$ tests lowered power from 0.10 to 0.025 with Benjamini--Hochberg and 0.015 with Bonferroni correction (S2). Without true epistasis (S0), the exhaustive scan had a FWER of 0.06 (0.02--0.13) under either correction.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Power decomposition for planted pairs (semi-synthetic factorial, 100 replicates, 200 planted pairs per scenario).} Var., variance of the interaction terms relative to the variance of the logit plus $\pi^2/3$. Columns give the fraction of planted pairs with both SNPs among the candidates, testable (all cells $\ge3$, $r^2<0.5$), and selected (power) by the screened tests with the LD-graph exclusion, by tuned L1 regression (M5cv; FWER 1.00 in every scenario) and by the exhaustive inter-chromosomal scan (Benjamini--Hochberg; Bonferroni gave the same power except in S2, 0.015). --, not run.}
+\label{tab:decomp}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{llccccccccc}
+\toprule
+ & & & & & \multicolumn{4}{c}{Screened tests} & & \\
+\cmidrule(lr){6-9}
+Scen. & $\beta_{\text{hid}}$; $\beta_{\text{epi}}$, form & Var. & Cand. & Testable & 4-df & 1-df & 4-df, $\ge10$ & M7 & M5cv & Exhaustive \\
+\midrule
+S1 & 3; 1.2, joint carriage & 0.052 & 0.265 & 0.245 & 0.070 & 0.060 & 0.060 & 0.080 & 0.215 & -- \\
+S2 & 0; 1.2, joint carriage & 0.062 & 0.340 & 0.310 & 0.100 & 0.060 & 0.075 & 0.105 & 0.270 & 0.025 \\
+S3 & 1; 0.5, joint carriage & 0.012 & 0.070 & 0.065 & 0 & 0 & 0 & 0 & 0.030 & 0 \\
+S4 & 1; 0.5, product & 0.062 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1.00 \\
+S5 & 1; 0.5, exclusive-or & 0.013 & 0.010 & 0.005 & 0 & 0 & 0 & 0 & 0.005 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Applied to AS, common methods rank MHC pairs first; conditioning removes them}
+
+With plain top-200 selection, 197 of the 200 candidates lay in the MHC (Table~\ref{tab:real}, Fig.~\ref{fig:real}). M2 selected 1,009 pairs, 99.8\% of them MHC--MHC; M1 selected 100, all MHC--MHC; M5 selected 139, 89\% \textit{cis}. All ten top pairs of M4 and nine of M6 were MHC--MHC, for example CCHCR1--PSORS1C1 and HLA-B--MICA SNP pairs. M3 and M3b selected none. The LD graph flagged 100\% of position-based \textit{cis} pairs and 10.5\% of \textit{trans} pairs; because MHC--MHC pairs more than 5\,Mb apart were counted as \textit{trans}, part of this 10.5\% may be MHC pairs. Without ground truth, the MHC--MHC pairs are best described as consistent with phantom epistasis: SNP combinations at HLA-B can also tag classical alleles or haplotypes with genuine effects. We therefore tested whether the interactions vanish after conditioning on the MHC signals (below).
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Interaction methods applied to AS (200 candidates).} Classes from annotated positions, which the methods did not use. Sel., pairs selected.}
+\label{tab:real}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Plain top-200 (197 MHC)} & \multicolumn{3}{c}{Region-capped (20 MHC)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}
+Method & Sel.\ (MHC--MHC) & Top10 MHC & Sel. & MHC--MHC & Top10 MHC \\
+\midrule
+M1 synergy (default use) & 100 (100) & 10 & 100 & 19 & 10 \\
+M2 LRT, no filter & 1,009 (1,007) & 10 & 85 & 78 & 10 \\
+M3 LRT + LD graph & 0 & 0 & 0 & 0 & 0 \\
+M3b 1-df + LD graph & 0 & 0 & 0 & 0 & 0 \\
+M4 tree co-occurrence & -- & 10 & -- & -- & 10 \\
+M5 L1 products & 139 (125) & 10 & 215 & 12 & 5 \\
+M6 SHAP interaction & -- & 9 & -- & -- & 9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\figfile{Fig4_real_data_methods}
+\caption{\textbf{Interaction methods applied to AS.} Composition of each method's ten highest-ranked pairs by annotated position (MHC--MHC; other \textit{cis}, same chromosome $<5$\,Mb; \textit{trans}), with (A) plain top-200 and (B) region-capped candidate selection. Positions were not used by the methods.}
+\label{fig:real}
+\end{figure}
+
+With region-capped selection, 20 candidates lay in the MHC and 5,311 \textit{trans} pairs were testable. M2 still selected 85 pairs, 92\% MHC--MHC, and M4 and M6 still placed ten and nine MHC--MHC pairs in their top ten. M1 and M5 selected 100 and 215 pairs, mostly \textit{trans}. The LD graph now flagged 88.8\% of \textit{cis} pairs and no \textit{trans} pair, so 11.2\% of position-based \textit{cis} pairs were not excluded and were protected only by the test. M3 and M3b selected no pair: the smallest 1-df $p$-value among 5,311 \textit{trans} tests was $1.35\times10^{-4}$ ($q=0.72$). Of the 59 testable pairs between MHC and ERAP1 candidates in this run, 8\% had $p<0.05$.
+
+Conditioning answered this question (Table~\ref{tab:cond}). Among 10,190 testable MHC--MHC pairs of the plain run that did not contain a signal SNP, 912 were significant (BH $q<0.05$) by the cell-based test and 912 by the same model fitted to individual data. Ten principal components changed little (910). Adding the seven MHC signals selected by forward score tests (rs7743761, rs3819300, rs4713438, rs1063630, rs6933050, rs3915971 and rs1063646) left one significant pair (rs3128982 $\times$ rs9391838, $q=0.002$); the smallest $p$-value rose from $7.3\times10^{-87}$ to $1.9\times10^{-7}$ and the median to 0.53, and the number of pairs with $p<0.05$ fell from 2,002 to 494, close to the 510 expected by chance. The first six signals were those of the likelihood-ratio stepwise analysis (Additional file 1, Table S12); the seventh, rs1063646 near PSORS1C1, differed from the seventh signal of that analysis (see below). The MHC--MHC interactions are therefore not needed beyond additive effects of the MHC signals, as expected for phantom epistasis. Conditioning cannot, however, exclude biology: when the causal unit is a classical HLA allele or haplotype, conditioning on tag SNPs absorbs both phantom interaction and genuine allele-level effects.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{MHC--MHC interactions in AS before and after conditioning.} 10,190 testable MHC--MHC pairs among the plain top-200 candidates, excluding pairs that contain a signal SNP; 4-df tests. About 510 pairs are expected at $p<0.05$ by chance. No model failed to converge.}
+\label{tab:cond}
+\footnotesize
+\begin{tabular}{lrr}
+\toprule
+Model & $p<0.05$ & BH $q<0.05$ \\
+\midrule
+Cell-based, no covariates & 2,002 & 912 \\
+Individual-level, no covariates & 2,001 & 912 \\
++ 10 principal components & 1,996 & 910 \\
++ 10 principal components and 7 MHC signals & 494 & 1 \\
+\end{tabular}
+\end{table}
+
+Distance windows behaved differently on these data. With plain candidates, a 1-Mb window left 87 significant MHC--MHC pairs for the 4-df test and 151 for the 1-df test, and seven of the top ten pairs of both M4 and M6 were MHC--MHC; 5- and 10-Mb windows, the \textit{trans}-only rule and the LD graph all left none. With region-capped candidates, every rule left none.
+
+Without screening, the same contrast appeared at genome scale. An exhaustive scan of all $5.0\times10^7$ pairs with PLINK's BOOST test selected 1,900 pairs (811 by Bonferroni correction), 1,807 of them MHC--MHC; restricted to the $4.7\times10^7$ inter-chromosomal pairs, it selected none (smallest $p=3.6\times10^{-8}$; Bonferroni threshold $1.1\times10^{-9}$). On the candidate pairs, our 4-df test reproduced PLINK's BOOST test (Spearman correlation of $\log_{10}p$ 1.000; identical selections, 1,009 of 1,009 plain and 85 of 85 capped). PLINK's 1-df \texttt{--epistasis} test, which adjusts for additive rather than genotypic main effects, agreed less closely with our 1-df test (correlation 0.85 and 0.94) and selected more pairs among plain candidates (1,401 against 1,094, 1,006 in common), consistent with residual main-effect signal being attributed to interaction under additive adjustment. Treating missing calls as missing instead of imputing them changed the selections only marginally (plain candidates, 4-df test: 1,007 against 1,009 pairs, 1,003 in common; capped: 84 against 85), the correlation of $\log_{10}p$ was at least 0.999 in every analysis, and no pair was selected with the LD-graph exclusion under either treatment.
+
+A covariate-adjusted scan of the 5,311 region-capped \textit{trans} pairs (M7, with principal components and MHC signals) selected one pair, rs11550558 (chromosome 12, MAF 0.087) $\times$ rs3178152 (chromosome 14; $q=0.028$), by the 4-df test only (1-df $p=0.65$), a pattern typical of a sparse cell. A single selection at this level is compatible with the null error rate measured above, and we regard it as unconfirmed. No interaction was detected between the eight ERAP1 SNPs and the seven MHC signals (56 tests; smallest $p=0.014$, $q=0.56$).
+
+\subsection{HLA-B27 proxies and ERAP1}
+
+In exploratory analyses with two imperfect HLA-B27 proxies (Additional file 1, Results S2 and Table S10), ERAP1 effects were larger in proxy-positive individuals, but no proxy $\times$ ERAP1 interaction test was significant, and a genome-wide scan of proxy $\times$ SNP interactions found nothing and was well calibrated ($\lambda=1.021$).
+
+\subsection{Association and MHC architecture}
+
+Genomic inflation outside the MHC was 1.065 (likelihood-ratio tests adjusted for 10 PCs). At the Bonferroni threshold of $5.0\times10^{-6}$, 254 MHC SNPs and two non-MHC SNPs were significant, both in ERAP1: rs27044 ($p=7.93\times10^{-7}$, OR 1.435) and rs30187 ($p=2.82\times10^{-6}$, OR 0.720) (Fig.~\ref{fig:manhattan}; Additional file 1, Table S11). Two further ERAP1 SNPs (rs2287987, $p=4.82\times10^{-4}$; rs10050860, $p=7.61\times10^{-4}$) and LNPEP rs2303138 ($p=1.65\times10^{-4}$) supported the 5q15 region. Of 34 listed AS genes, 13 were represented. Five met the within-gene threshold (ERAP1, LNPEP, HHAT, CARD9, GPR65; the last three were represented by a single SNP each), and three (ERAP1, LNPEP, HHAT) remained significant after correction across the 13 represented genes ($p<0.05/13=3.8\times10^{-3}$). IL23R was represented by two SNPs and was not associated ($p=0.22$).
+
+\begin{figure}[!htbp]
+\centering
+\figfile{Fig5_manhattan}
+\caption{\textbf{Single-SNP association in AS.} Logistic regression adjusted for 10 PCs, 10,042 autosomal SNPs; MHC SNPs in red; $-\log_{10}P$ capped at 40; dashed line, Bonferroni threshold $5.0\times10^{-6}$.}
+\label{fig:manhattan}
+\end{figure}
+
+Stepwise conditional analysis found seven MHC signals (Additional file 1, Table S12). The first six, around HLA-B, HLA-C and MICA, were identical before and after QC. The seventh was unstable: the likelihood-ratio stepwise analysis chose rs1063646 near PSORS1C1 before QC and rs4151651 in CFB after QC ($p=2.77\times10^{-5}$), whereas forward selection by score tests on the QC'd data (used for conditioning) chose rs1063646. Both procedures adjusted for the 10 PCs, so the seventh signal depends on both the SNP set and the selection statistic; we treat it as not robust. Conditional $p$-values need not decrease monotonically across steps, because each step conditions on a different set of SNPs.
+
+\subsection{The MHC carries almost all predictive signal}
+
+Out-of-fold scores from MHC SNPs alone reached AUC 0.8887 and explained 39.6\% of liability-scale variance at a prevalence of 0.5\%; non-MHC SNPs reached 0.5119 (0.02\%) and all SNPs 0.8898 (39.8\%) (Additional file 1, Table S6). The liability-scale value depends on the assumed prevalence: at 0.24\%, the mean European prevalence in a systematic review \cite{dean2014}, it is 35.2\%, and at 0.1\% it is 31.0\%. The estimate may also be inflated by the separate processing of cases and controls (Limitations), so we treat it as an upper bound. Restricting the data to the 7,191 of the 10,042 QC'd SNPs without a missing call in either group left the non-MHC inflation factor unchanged (1.068 vs 1.064; score tests adjusted for principal components, hence the small difference from 1.065 above) and lowered the out-of-fold MHC liability $R^2$ of an L1 logistic model from 0.40 to 0.34; the restricted set also contained fewer MHC SNPs (668 vs 943), so the two explanations cannot be separated. Tuned prediction models were indistinguishable, and common evaluation shortcuts inflated performance; these results are in Additional file 1 (Methods S1, Results S1, Tables S6, S7 and S13, Figure S1).
+
+% =====================================================================
+\section{Discussion}
+Every ML interaction method we tested reported MHC--MHC pairs at the top of its output when applied to AS, and simulation shows why such reports should not be read as evidence of epistasis. When an untyped high-effect variant sits in a long LD block, the genotype combination of two flanking SNPs tags it better than either SNP alone, and any method that rewards non-additive fit will find this. SHAP interaction values, an instance of the explainable-AI methods increasingly used to interpret models in genomics \cite{lundberg2020,novakovsky2023}, were not protected: in the synthetic null they placed 7.7 phantom pairs in a top ten, and on the real data nine of ten. This is not a defect of SHAP: phantom epistasis is a genuine statistical interaction among the observed SNPs, and any method that sees only the pair cannot tell it from biological epistasis. The failure is one of interpretation, and it matters because explanation scores are often reported without a test. The finding is expected from the earlier literature on phantom epistasis for classical tests \cite{wood2014,delosCampos2019,hemani2021}; what the benchmark adds is its size for widely used ML tools, the failure of the common 1-Mb default in the MHC, and the observation that exclusion, not the choice of statistic, is what removes phantom pairs from both tests and ML rankings.
+
+The effect grew with sample size: the unfiltered test selected 31.3 pairs per replicate at $n=1000$ and 204.6 at $n=4000$, of which 27.7 and 158.3 were \textit{cis}. This confirms, for the standard test, the result of de los Campos et al. \cite{delosCampos2019}: greater power makes the small residual fit of combined tags more detectable. Applying every exclusion rule to every method separates the contribution of the exclusion from that of the test. On real genotypes with a strong untyped variant, excluding same-region pairs returned the null error rate of the 4-df test from 0.417 to 0.069, the value of the unfiltered test with no untyped variant, and the same exclusion reduced phantom pairs in the top ten of SHAP and tree rankings to near zero. The exclusion is therefore what removes phantom epistasis. The test contributes a calibrated threshold, which the ML scores lack and which neither cross-validated L1 regression nor bootstrap-calibrated synergy supplied. With the exclusion in place, SHAP and tree rankings ordered planted interactions as well as or better than the test, so explanation-based tools can be useful for prioritisation once phantom pairs are removed and a calibrated test decides which pairs to report. On this sparse array, inter-chromosomal and 5- or 10-Mb exclusions performed as well as the genotype-derived regions, whereas a 1-Mb window, the default gap of PLINK's case-only test \cite{chang2015}, left a false selection in 19.5\% of null replicates and 87 MHC--MHC pairs in the AS data, because LD in the extended MHC extends beyond 1\,Mb. Our data therefore show no advantage of the genotype-derived regions over a simple rule. In practice we recommend excluding pairs less than 5\,Mb apart, or all same-chromosome pairs, when positions are reliable; genotype-derived regions are an alternative when positions are missing or unreliable, a situation we did not test. All of these rules discard within-region epistasis, and on dense arrays we expect the regions to chain into whole chromosomes. Conditioning is a complementary check on real data: in AS, adjusting for seven MHC signals removed 911 of 912 significant MHC--MHC interactions, which supports the phantom interpretation. Conditioning is the only safeguard that keeps \textit{cis} epistasis testable, but we did not evaluate it in simulation, so its error rate and power without exclusion are unknown; the signals were also selected on the same data, and the seventh was unstable.
+
+The cost of the safeguard is power, and the decomposition shows where it is lost. With large planted effects and no untyped variant, a third of the planted pairs entered the 200 candidates, almost all of these were testable, and the filtered test selected about a third of those that entered. With the untyped variant fewer entered, and at effect sizes closer to those expected for common variants almost none did. Marginal screening, which the pipeline shares with most interaction scans \cite{kooperberg2008}, is therefore the main bottleneck. Removing it is feasible on an array of this size: an exhaustive inter-chromosomal scan with BOOST detected every planted centred-product interaction, which no screened method found, with power 1.00 and FWER 0.05 under Bonferroni correction; it did not detect the weaker exclusive-or interaction and lost power for interactions with marginal effects because of the larger multiple-testing burden. The two approaches are complementary on arrays of this size. Our simulations did not match interaction forms on variance and did not project power to larger samples, so they do not show which approach is preferable at the effect sizes expected for common variants. The covariate-adjusted individual-level test did not improve power, although it is the natural way to include covariates and conditioning signals.
+
+The 4-df test was also slightly anti-conservative, for reasons unrelated to phantom epistasis: its false selections were \textit{trans} pairs outside the MHC. The excess persisted with randomly drawn candidates and with split samples, so dependence between screening and testing \cite{dai2012} does not explain it, and it disappeared when the selected pairs were re-tested with tail-accurate bootstrap $p$-values. Because BOOST and PLINK use the same asymptotic statistic, confirming selected pairs with bootstrap or permutation $p$-values under the main-effects model is a cheap final step that restores error control. Given this, the 4-df test with tail-accurate confirmation is a reasonable default: the 1-df test selected fewer planted pairs (0.06 against 0.10 in S2) and ranked them less well, and a minimum of ten samples per cell cost power and ranking quality without a consistent gain in error control. The null result for \textit{trans} epistasis in AS should be read as absence of evidence at this sample size, not evidence of absence.
+
+Taken together, the results suggest a short protocol for interaction scans near high-effect loci: (1) check differential missingness and batch before any interaction analysis; (2) exclude \textit{cis} pairs (at least 5\,Mb apart or on different chromosomes; genotype-derived regions only where positions are unreliable), or condition on the lead signals and report that this choice is untested; (3) select pairs with the likelihood-ratio test and confirm each selected pair with bootstrap or permutation $p$-values under the main-effects model; (4) add a screening-free inter-chromosomal scan with Bonferroni correction where the array size allows; (5) use ML or SHAP rankings only for prioritisation after the same exclusion; and (6) seek replication.
+
+The same caution applies to the ERAP1--HLA-B27 interaction. ERAP1 was the only non-MHC locus to pass genome-wide correction, and in exploratory analyses its effects were larger in individuals positive for an HLA-B27 proxy (Additional file 1), consistent with the restriction of ERAP1 effects to HLA-B27-positive individuals reported by Evans et al. \cite{evans2011}, which is also mirrored by the ERAP1--HLA-C interaction in psoriasis \cite{strange2010} and extended to other HLA-B alleles in AS \cite{cortes2015}. The formal interaction test was not significant, and neither was a covariate-adjusted test of the eight ERAP1 SNPs against each of the seven MHC signals, so these data provide no positive control for interaction detection; this may reflect limited power at this sample size, and imputed HLA-B*27 would be needed for a direct test. In an exploratory, uncapped run that is not otherwise reported, MHC $\times$ ERAP1 pairs topped the ranking of the filtered test; this did not hold once more \textit{trans} pairs were tested: only 8\% of the 59 testable MHC $\times$ ERAP1 pairs had $p<0.05$. We report this to show how a small candidate set can create a misleading impression.
+
+\subsection{Limitations}
+The benchmark is narrow in four respects. First, it uses one sparse 2007 array (about one SNP per 300\,kb), one high-effect region and one sample of moderate size. The claim that genotype-derived regions help where positions are unreliable, and the prediction that they chain into whole chromosomes on dense arrays, are untested; a second long-range LD region such as 8p23 or 17q21 was not studied. Second, phenotypes were generated from a logistic model with about 50\% prevalence and no case--control ascertainment. Under a liability-threshold model with low prevalence and an effect as large as that of HLA-B27, purely additive effects on the liability scale produce interaction on the logistic scale \cite{wei2014}, including between the MHC and unlinked risk loci; the \textit{trans}-only rule would not protect against this, and our simulations cannot show how large the effect is. Our untyped variant ($\beta_{\text{hid}}=3$) is also weaker than HLA-B27 itself, and only one causal MHC variant was simulated, whereas the real MHC carries several independent signals. Third, the semi-synthetic genotypes come from a case-enriched sample, so MHC haplotype frequencies and LD reflect case ascertainment; the LD graph was built on pooled cases and controls, its component sizes were not reported, it was calibrated only at $r^2=0.05$, and in the capped AS run it missed 11.2\% of position-based \textit{cis} pairs, so a distance rule is the safer choice where positions are available. Fourth, the interaction forms in S3--S5 were not matched on interaction variance, conditioning without exclusion and a true \textit{cis} interaction were not simulated, and power was not projected to larger samples.
+
+The comparators were limited. M1b used 200 bootstrap draws, L1 selection is not designed for error control, M4 and M6 used fixed hyperparameters, were fitted on the screened candidates, and SHAP values were computed on 600 individuals; stability selection, knockoffs, iterative random forests and MB-MDR were not run. Tail-accurate $p$-values were computed only for the selected pairs, not for the full scan, the covariate-adjusted test was evaluated on only 100 null replicates per setting and is reported as exploratory, and the exhaustive scan used BOOST, which cannot include covariates. The synthetic runs used 30--50 replicates and are illustrations; with 100 replicates per scenario, an FWER near 0.05 carries a Monte Carlo standard error of about 0.02.
+
+The real data have integrity problems. Cases carried about 90 times as many missing calls as controls, concentrated in a minority of case samples, which suggests separate genotyping or processing; no SNP showed significant differential missingness by Fisher's exact test, and treating missing calls as missing instead of imputing them did not change the interaction results, but batch effects on genotype calls cannot be excluded. Sex was not in the analysis file; X-chromosome heterozygosity suggests it could be inferred, but neither the association analyses nor the covariate-adjusted interaction test adjust for it. Controls were subsampled at random to the number of cases. These problems affect the association, variance and prediction results more than the simulations, whose phenotypes were re-simulated so that processing artefacts are independent of the simulated outcome, and they are more likely to create spurious associations than to hide interactions, so the null \textit{trans} result in AS is less exposed. The liability-scale variance attributed to the MHC should be read as an upper bound; it fell to 34\% when only SNPs without missing calls were used. HLA-B27 was not typed; HLA imputation \cite{dilthey2013,jia2013,zheng2014} would allow classical alleles to be conditioned on and tested directly and would provide a positive control for the ERAP1 interaction.
+
+% =====================================================================
+\section{Conclusions}
+ML and explainable-AI interaction scores, including SHAP interaction values, rank phantom pairs highly when an untyped high-effect variant lies in long-range LD, and they should not be read as evidence of gene--gene interaction near such loci. Excluding \textit{cis} pairs removed phantom selections of the standard test, reduced phantom pairs in ML rankings to near zero, and returned the null error rate to its level without an untyped variant, which was itself slightly above the nominal 5\%. On a sparse array, pairs at least 5\,Mb apart or on different chromosomes were as safe as pairs from different genotype-derived LD regions, whereas a 1-Mb window was not. In AS, conditioning on seven MHC signals removed almost all MHC--MHC interactions, although conditioning was not evaluated in simulation. A calibrated test is still needed to decide which pairs to report. Marginal screening limits discovery at this sample size and missed a planted product interaction that a screening-free inter-chromosomal scan detected, so the two should be used together. These conclusions rest on one array, one high-effect region and a logistic generative model without ascertainment, and should be checked on dense genotypes and under a liability-threshold model.
+
+\backmatter
+
+\bmhead{Abbreviations}
+AS: Ankylosing spondylitis; AUC: Area under the ROC curve; AUPRC: Area under the precision--recall curve; BH: Benjamini--Hochberg; CV: Cross-validation; FDR: False discovery rate; FWER: Family-wise error rate; GBM: Gradient boosting machine; HWE: Hardy--Weinberg equilibrium; LD: Linkage disequilibrium; LR: Logistic regression; LRT: Likelihood-ratio test; MAF: Minor-allele frequency; MHC: Major histocompatibility complex; PC: Principal component; QC: Quality control; RF: Random forest; SHAP: SHapley Additive exPlanations; SNP: Single-nucleotide polymorphism.
+
+\bmhead{Supplementary information}
+Additional file 1 (PDF): Methods S1, prediction benchmark and pitfall ablation; Table S1, full sensitivity analysis; Table S2, initial semi-synthetic benchmark; Table S3, candidate list of AS genes; Table S4, approximate HLA gene positions; Table S5, simulation parameters; Table S6, variance explained; Table S7, prediction benchmark; Figure S1, prediction and methodological pitfalls.
+
+Additional file 2 (CSV): complete results of the semi-synthetic factorial benchmark (scenarios S0--S5, all exclusion rules and methods, and the exhaustive inter-chromosomal arm; 100 replicates, with confidence intervals).
+
+Additional file 3 (CSV): paired differences in AUPRC between each method and the 4-df test under the same exclusion rule, with bootstrap 95\% intervals.
+
+\section*{Declarations}
+
+\bmhead{Ethics approval and consent to participate}
+This study is a secondary analysis of de-identified genotype data. Ethics approval and informed consent for the original sample collections were obtained by the WTCCC and TASC \cite{wtccc_tasc2007}. No additional institutional ethics approval was required for this secondary analysis of de-identified data. Separately from ethics approval, access to and use of the WTCCC datasets was granted by the WTCCC data access committee under data-access reference 24083.
+\bmhead{Consent for publication}
+Not applicable.
+\bmhead{Availability of data and materials}
+The genotype data that support the findings of this study are available from the European Genome-phenome Archive (EGA, https://ega-archive.org) under controlled access, subject to approval by the WTCCC data access committee: cases, EGAD00000000010; controls, EGAD00000000014. Restrictions apply to the availability of these data, which were used under licence (approval reference 24083) for the current study, and so are not publicly available. The analysis code, implemented as the Python package phantomepi together with the scripts that reproduce all analyses, is available at \AUTHOR{GitHub URL} and archived at Zenodo (\AUTHOR{DOI}); see Availability and requirements.
+\bmhead{Availability and requirements}
+Project name: phantomepi. Project home page: \AUTHOR{GitHub URL}. Archived version: \AUTHOR{Zenodo DOI}. Operating system(s): platform independent. Programming language: Python. Other requirements: NumPy, SciPy, pandas, scikit-learn, LightGBM, XGBoost, shap and matplotlib. Licence: MIT. Any restrictions to use by non-academics: none.
+\bmhead{Competing interests}
+The author declares that he has no competing interests.
+\bmhead{Funding}
+This work was supported by the Deanship of Scientific Research, Vice Presidency for Graduate Studies and Scientific Research, King Faisal University, Saudi Arabia [Grant No. KFU26XXXX].
+\bmhead{Authors' contributions}
+RA conceived and designed the study, developed and implemented the methods, performed all analyses, interpreted the results and wrote the manuscript. The author read and approved the final manuscript.
+\bmhead{Acknowledgements}
+This study makes use of data generated by the Wellcome Trust Case Control Consortium. A full list of the investigators who contributed to the generation of the data is available from www.wtccc.org.uk. Funding for the project was provided by the Wellcome Trust under award 076113 \cite{wtccc_tasc2007}.
+
+\bibliography{references}
+
+\end{document}

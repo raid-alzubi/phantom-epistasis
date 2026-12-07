@@ -1,0 +1,9 @@
+# Core (package and all scripts)
+numpy
+pandas
+scipy
+scikit-learn
+# Used by the analysis scripts
+lightgbm      # gradient boosting (falls back to scikit-learn HistGradientBoosting if missing)
+xgboost       # method M6 (SHAP interaction values); M6 is skipped if missing
+matplotlib    # figures

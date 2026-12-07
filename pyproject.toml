@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phantomepi"
+version = "1.1.0"
+description = "Benchmarking phantom epistasis and cis-exclusion safeguards in SNP-SNP interaction discovery"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Raid Alzubi", email = "ralzubi@kfu.edu.sa"}]
+requires-python = ">=3.9"
+dependencies = ["numpy", "pandas", "scipy", "scikit-learn"]
+
+[project.optional-dependencies]
+full = ["lightgbm", "xgboost", "matplotlib"]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

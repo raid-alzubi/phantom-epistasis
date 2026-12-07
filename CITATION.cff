@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the article below."
+title: "phantomepi: benchmarking phantom epistasis and cis-exclusion safeguards in SNP-SNP interaction discovery"
+version: 1.1.0
+license: MIT
+authors:
+  - family-names: Alzubi
+    given-names: Raid
+    email: ralzubi@kfu.edu.sa
+    affiliation: "Department of Computer Science, King Faisal University, Al-Ahsa, Saudi Arabia"
+# repository-code: https://github.com/<user>/phantom-epistasis
+# doi: <Zenodo DOI after archiving a release>
+preferred-citation:
+  type: article
+  title: "Phantom epistasis in machine-learning interaction discovery: a benchmark of cis-exclusion safeguards in the MHC"
+  authors:
+    - family-names: Alzubi
+      given-names: Raid
+  journal: "BMC Bioinformatics"
+  status: submitted

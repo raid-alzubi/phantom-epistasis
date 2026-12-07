@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+outputs/
+logs/
+figures/
+qc_outputs/
+data/*.csv
+!data/README.md
+plink
+plink.zip
+*.bed
+*.bim
+*.fam
